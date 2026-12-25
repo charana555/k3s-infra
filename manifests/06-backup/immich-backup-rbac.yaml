@@ -1,0 +1,38 @@
+---
+# RBAC for the immich-backup CronJob's pre-flight check: it queries the
+# Kubernetes API for the workload=backup node's Ready condition so it can
+# skip + notify when the Dell is powered off. Nodes are cluster-scoped,
+# hence ClusterRole/ClusterRoleBinding.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: immich-backup
+  namespace: backup
+  labels:
+    app: immich-backup
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: immich-backup-node-reader
+  labels:
+    app: immich-backup
+rules:
+- apiGroups: [""]
+  resources: ["nodes"]
+  verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: immich-backup-node-reader
+  labels:
+    app: immich-backup
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: immich-backup-node-reader
+subjects:
+- kind: ServiceAccount
+  name: immich-backup
+  namespace: backup

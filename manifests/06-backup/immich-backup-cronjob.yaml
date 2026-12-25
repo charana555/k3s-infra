@@ -1,0 +1,147 @@
+---
+# Nightly incremental Immich backup: charana-vps -> Dell laptop (workload=backup).
+#
+# Flow (all inside one container, so notifications fire even when the Dell is off):
+#   1. Pre-flight: query the K8s API for the workload=backup node's Ready
+#      condition. Not Ready / missing -> Discord notification, exit 1.
+#   2. rclone copy the essentials (originals, profile, DB dumps) to the
+#      rclone serve webdav endpoint on the Dell. --size-only keeps it
+#      incremental (originals are immutable) and immune to WebDAV modtime
+#      quirks. rclone retries transient errors internally.
+#   3. Success/failure -> Discord notification.
+#
+# Schedule is 03:30 UTC - ~90 min after Immich's built-in 02:00 UTC database
+# dump, so every backup pairs the library with a fresh dump from backups/.
+#
+# Manual trigger: scripts/trigger-immich-backup.sh, or
+#   kubectl create job --from=cronjob/immich-backup -n backup immich-manual-$(date +%s)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: immich-backup
+  namespace: backup
+  labels:
+    app: immich-backup
+spec:
+  schedule: "30 3 * * *"
+  # Never overlap runs; a hung run is killed by activeDeadlineSeconds instead
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      # 6h hard stop so a network blackhole can't block the next day's run
+      activeDeadlineSeconds: 21600
+      # One attempt - rclone retries internally, and this avoids duplicate
+      # Discord pings per failure
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: immich-backup
+        spec:
+          serviceAccountName: immich-backup
+          # Runs on the node that owns the library - NOT on the Dell, so the
+          # readiness check and notifications work while the Dell is powered off
+          nodeSelector:
+            kubernetes.io/hostname: charana-vps
+          restartPolicy: Never
+          containers:
+          - name: immich-backup
+            image: rclone/rclone:1.67.0
+            command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+
+              apk add --no-cache curl jq >/dev/null
+
+              notify() {
+                jq -n --arg content "$1" '{content: $content}' \
+                  | curl -sS -X POST -H 'Content-Type: application/json' \
+                      -d @- "$DISCORD_WEBHOOK_URL" >/dev/null \
+                  || echo "WARNING: Discord notification failed"
+              }
+
+              START=$(date +%s)
+              echo "[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] Immich backup starting"
+
+              # --- 1. Pre-flight: is the backup node (Dell) Ready? ---
+              SA_DIR=/var/run/secrets/kubernetes.io/serviceaccount
+              NODES=$(curl -sf --cacert "$SA_DIR/ca.crt" \
+                -H "Authorization: Bearer $(cat "$SA_DIR/token")" \
+                'https://kubernetes.default.svc/api/v1/nodes?labelSelector=workload%3Dbackup')
+
+              TOTAL=$(echo "$NODES" | jq '.items | length')
+              if [ "$TOTAL" -eq 0 ]; then
+                notify "⚠️ Immich backup SKIPPED: no node carries the workload=backup label. Is the Dell still joined to the cluster?"
+                exit 1
+              fi
+              READY=$(echo "$NODES" | jq '[.items[].status.conditions[]
+                | select(.type == "Ready" and .status == "True")] | length')
+              if [ "$READY" -ne "$TOTAL" ]; then
+                NAMES=$(echo "$NODES" | jq -r '[.items[].metadata.name] | join(", ")')
+                notify "⚠️ Immich backup SKIPPED: backup node(s) ${NAMES} not Ready. Check power/network on the Dell."
+                exit 1
+              fi
+              echo "Backup node Ready: $(echo "$NODES" | jq -r '.items[0].metadata.name')"
+
+              # --- 2. Incremental copy to the Dell ---
+              export RCLONE_CONFIG_DELL_TYPE=webdav
+              export RCLONE_CONFIG_DELL_VENDOR=other
+              export RCLONE_CONFIG_DELL_URL="http://immich-backup:${SERVE_PASSWORD}@immich-backup-serve.backup.svc.cluster.local:8080"
+
+              FAILED=0
+              for dir in library upload profile backups; do
+                if [ -d "/data/${dir}" ]; then
+                  echo "--- copying /data/${dir}"
+                  rclone copy "/data/${dir}" "dell:immich/${dir}" \
+                    --size-only \
+                    --transfers 4 --checkers 8 \
+                    --retries 3 --low-level-retries 10 \
+                    --contimeout 30s --timeout 5m \
+                    --stats-one-line --stats 15s -v \
+                    || { FAILED=1; break; }
+                else
+                  echo "--- /data/${dir} does not exist, skipping"
+                fi
+              done
+
+              if [ "$FAILED" -ne 0 ]; then
+                notify "❌ Immich backup FAILED: rclone error talking to the Dell (node was Ready - check the serve pod or disk space). Logs: kubectl -n backup logs ${HOSTNAME}"
+                exit 1
+              fi
+
+              ELAPSED=$(( $(date +%s) - START ))
+              TOTAL_ON_DELL=$(timeout 300 rclone size dell:immich 2>/dev/null | tr '\n' ' ' || echo "unavailable")
+              notify "✅ Immich backup complete in ${ELAPSED}s. On the Dell: ${TOTAL_ON_DELL}"
+              echo "[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] Immich backup done"
+            env:
+            - name: DISCORD_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: immich-backup-secrets
+                  key: discord-webhook-url
+            - name: SERVE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: immich-backup-secrets
+                  key: serve-password
+            resources:
+              requests:
+                memory: "128Mi"
+                cpu: "250m"
+              limits:
+                memory: "512Mi"
+                cpu: "1000m"
+            volumeMounts:
+            - name: immich-library
+              mountPath: /data
+              readOnly: true
+          volumes:
+          - name: immich-library
+            hostPath:
+              path: /mnt/data/immich-library
+              type: Directory
