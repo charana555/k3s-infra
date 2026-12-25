@@ -30,8 +30,6 @@ data:
         bind 100.126.165.111
         errors
         hosts {
-            100.126.165.111 cloud.charana.dev
-            100.126.165.111 office.charana.dev
             100.126.165.111 photos.charana.dev
             100.126.165.111 radarr.charana.dev
             100.126.165.111 prowlarr.charana.dev

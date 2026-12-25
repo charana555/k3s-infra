@@ -32,6 +32,18 @@ Unused services identified for removal
 - Stirling PDF
 - sample-deployment.yaml template
 
+### NAS (archived 2026-12-25)
+- Nextcloud (`cloud.charana.dev`) - deployment, cron, redis, `postgres-shared` StatefulSet, init job, PVC
+- Collabora (`office.charana.dev`) - Nextcloud's WOPI office suite (aliasgroup allowed only `cloud.charana.dev`, useless without it)
+
+Data was wiped on deprecation (`/mnt/data/nextcloud-data`, `postgres-data-postgres-shared-0` PVC; `nextcloud-html` PVC pruned by ArgoCD). Restore requires recreating the out-of-band Secrets first:
+
+```bash
+kubectl -n nas create secret generic postgres-shared-secrets --from-literal=postgres-password=<pw>
+kubectl -n nas create secret generic nextcloud-secrets --from-literal=db-password=<pw> --from-literal=admin-password=<pw>
+kubectl -n nas create secret generic collabora-admin-secret --from-literal=username=<user> --from-literal=password=<pw>
+```
+
 ### Namespaces (archived 2026-11-21)
 - production
 - staging

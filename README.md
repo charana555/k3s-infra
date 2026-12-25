@@ -27,7 +27,6 @@ k3s-infra/
 │   ├── 01-networking/  # Traefik, Ingress resources
 │   ├── 02-storage/     # Storage classes and PVCs
 │   ├── 03-monitoring/  # Beszel, Headlamp
-│   ├── 04-nas/         # Collabora
 │   ├── 08-argocd/      # ArgoCD
 │   └── 99-apps/        # Application deployments
 ├── scripts/            # Helper scripts
@@ -139,7 +138,7 @@ kubectl apply -f manifests/03-monitoring/headlamp.yaml
 
 ## SFTPGo (Node-Specific File Manager)
 
-[SFTPGo](https://github.com/drakkan/sftpgo) v2.7.6 (Community Edition, free) provides a browser/Android-friendly file manager (WebClient), WebAdmin, WebDAV, and SFTP. It runs in the `nas` namespace alongside Nextcloud; all resources are `sftpgo-*` prefixed and share nothing with Nextcloud except the namespace. Candidate Nextcloud replacement - Nextcloud itself is untouched.
+[SFTPGo](https://github.com/drakkan/sftpgo) v2.7.6 (Community Edition, free) provides a browser/Android-friendly file manager (WebClient), WebAdmin, WebDAV, and SFTP. It runs in the `nas` namespace; all resources are `sftpgo-*` prefixed. Originally deployed as a candidate Nextcloud replacement - Nextcloud has since been deprecated (see `archive/`).
 
 ### Architecture
 
@@ -159,7 +158,7 @@ https://cvps.charana.dev/dav  -> Traefik -> sftpgo-charana:8090 (WebDAV)
 
 - One instance per storage node, pinned via `nodeSelector`. Per-node Deployments instead of a DaemonSet because each instance needs its own Service so `cvps`/`pvps` hostnames always reach their node's instance - a DaemonSet gives all pods identical labels, so per-node Services cannot select them.
 - Each instance has its own SQLite database and SSH host keys on a node-local PVC; databases are never shared across nodes. Pods always return to their node (nodeSelector + node-affine local-path PVs).
-- `/mnt/data` is mounted read/write at `/srv/storage` with **no ownership changes**. Writes are bounded by existing host permissions: media on `pavan-vps` (1000:1000, PUID convention) is fully read/write; Nextcloud data on `charana-vps` (33:1000, group read-only) is browsable but not modifiable - an extra Nextcloud safeguard. Creating new top-level entries in `/srv/storage` additionally requires `/mnt/data` itself to be group-writable on that node (check with `ls -ln /mnt/data`); if not, a one-time non-recursive `sudo chown :1000 /mnt/data` on that node fixes it (decide before running - never recursive chown/chmod on `/mnt/data`).
+- `/mnt/data` is mounted read/write at `/srv/storage` with **no ownership changes**. Writes are bounded by existing host permissions: media on `pavan-vps` (1000:1000, PUID convention) is fully read/write. Creating new top-level entries in `/srv/storage` additionally requires `/mnt/data` itself to be group-writable on that node (check with `ls -ln /mnt/data`); if not, a one-time non-recursive `sudo chown :1000 /mnt/data` on that node fixes it (decide before running - never recursive chown/chmod on `/mnt/data`).
 - Container runs as the image default uid/gid 1000:1000 (no root); `fsGroup: 1000` on the state PVC. Resources: requests 50m/64Mi, limits 500m/256Mi.
 - Both Ingresses are behind the shared `private-zone-only` middleware - WebClient, WebAdmin, and REST API are reachable only over Tailscale, never from the public internet.
 - HTTPS URL correctness behind Traefik comes from `proxy_allowed` (k3s pod CIDR): SFTPGo trusts `X-Forwarded-For`/`X-Forwarded-Proto` only from Traefik. Traefik preserves the Host header, so WebDAV COPY/MOVE work.
@@ -171,7 +170,7 @@ https://cvps.charana.dev/dav  -> Traefik -> sftpgo-charana:8090 (WebDAV)
    - `pvps.charana.dev` -> `80.225.224.42`
 
    Split-DNS records for Tailscale clients are already committed (`manifests/01-networking/split-dns.yaml`), and no Tailscale-admin changes are needed (the whole `charana.dev` zone is already delegated).
-2. Create the initial admin secrets (prompts for per-instance credentials). There is intentionally **no template in `manifests/`** for these (same pattern as `collabora-admin-secret`): the Secrets stay untracked by ArgoCD so self-heal can never revert real credentials. Until they exist, the sftpgo pods wait in `CreateContainerConfigError` (fail-closed):
+2. Create the initial admin secrets (prompts for per-instance credentials). There is intentionally **no template in `manifests/`** for these: the Secrets stay untracked by ArgoCD so self-heal can never revert real credentials. Until they exist, the sftpgo pods wait in `CreateContainerConfigError` (fail-closed):
    ```bash
    ./scripts/create-sftpgo-secrets.sh
    ```
@@ -219,7 +218,7 @@ kubectl -n nas delete pvc sftpgo-state-charana sftpgo-state-pavan   # optional: 
 # Or simply git-revert the merge commit and let ArgoCD prune.
 ```
 
-Also remove the two public DNS A records if you want them gone. Nextcloud and every other workload are unaffected.
+Also remove the two public DNS A records if you want them gone. Every other workload is unaffected.
 
 ### Post-Deploy Validation Checklist
 
@@ -240,7 +239,7 @@ curl -I https://pvps.charana.dev/web/client    # 200
 #    with the admin login and SQLite state intact.
 kubectl -n nas delete pod -l app=sftpgo-charana
 
-# 5. Nextcloud untouched: deployments running, PVCs bound as before.
+# 5. No collateral damage: other deployments running, PVCs bound as before.
 kubectl -n nas get deploy,sts,cronjob -o wide
 kubectl -n nas get pvc
 ```
@@ -308,7 +307,7 @@ kubectl apply -f manifests/08-argocd/application.yaml
 Conventions that keep `selfHeal` safe now that the app manages everything under `manifests/`:
 
 - **No Secret manifests under `manifests/`.** Real secrets are created out-of-band by `scripts/create-*-secrets.sh`; placeholder templates live in `docs/secrets-templates/` as reference only and are never synced. A committed template would let ArgoCD self-heal revert real credentials to their placeholder values.
-- **One-shot bootstrap Jobs are annotated `argocd.argoproj.io/sync-options: Skip`** (`argocd-install`, `init-nextcloud-db`): Job specs are immutable, and re-applying a completed Job errors forever.
+- **One-shot bootstrap Jobs are annotated `argocd.argoproj.io/sync-options: Skip`** (`argocd-install`): Job specs are immutable, and re-applying a completed Job errors forever.
 - **Controller-owned fields are ignored via `spec.ignoreDifferences`** (the `headlamp-admin` service-account token Secret, whose `/data` is populated by the token controller).
 
 ### Files
@@ -339,8 +338,6 @@ Non-Tailscale clients hitting a private service get a **403 Forbidden** from Tra
 |------|------|
 | `charana.dev`, `www.charana.dev` (portfolio) | public |
 | `media.charana.dev` (jellyfin) | public |
-| `cloud.charana.dev` (nextcloud) | private |
-| `office.charana.dev` (collabora) | private |
 | `photos.charana.dev` (immich) | private |
 | `radarr` / `prowlarr` / `torrent` / `sonarr` / `lidarr` `.charana.dev` | private |
 | `ai.charana.dev` (hermes) | private |
@@ -374,7 +371,7 @@ The fix is split-DNS: an in-cluster CoreDNS (`manifests/01-networking/split-dns.
 
 ### In-cluster server-to-server access
 
-Some workloads inside the cluster reach a private service via its **public hostname** — e.g. Collabora fetches/saves files from Nextcloud over WOPI at `https://cloud.charana.dev`, and Nextcloud polls Collabora's discovery endpoint at `https://office.charana.dev`. In-cluster pods can't use the split-DNS resolver (it `bind`s only to the Tailscale IP), so kube-dns resolves these names to the node's **public** IP and the request reaches hostNetwork Traefik with a source IP in the pod CIDR or node IP — not a Tailscale `100.x` address — which `private-zone-only` would otherwise 403.
+When a workload inside the cluster needs to reach a private service via its **public hostname**, in-cluster pods can't use the split-DNS resolver (it `bind`s only to the Tailscale IP), so kube-dns resolves the name to the node's **public** IP and the request reaches hostNetwork Traefik with a source IP in the pod CIDR or node IP — not a Tailscale `100.x` address — which `private-zone-only` would otherwise 403.
 
 To allow these trusted server-to-server flows, `private-zone-only` also lists the in-cluster pod CIDR (`10.42.0.0/16`), the node's internal IP (`10.0.0.167/32`), and the node's public IP (`80.225.224.42/32`, for hairpin self-loop via Oracle 1:1 NAT). This does **not** weaken the external gate: an external client's source is its ISP IP (still rejected), and the cluster already permits unrestricted pod-to-pod traffic (no `NetworkPolicy`).
 
@@ -461,7 +458,7 @@ curl -I https://charana.dev           # 200
 
 ## Google Drive Media Storage
 
-Movies and TV shows are stored on Google Drive (5TB personal storage) and streamed to Jellyfin via an rclone FUSE mount on `pavan-vps`. Downloads, music, Immich photos, and Nextcloud data stay on local disk.
+Movies and TV shows are stored on Google Drive (5TB personal storage) and streamed to Jellyfin via an rclone FUSE mount on `pavan-vps`. Downloads, music, and Immich photos stay on local disk.
 
 ```text
 Google Drive (gdrive:media/)

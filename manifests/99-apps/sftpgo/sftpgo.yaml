@@ -12,10 +12,7 @@
 # Image: drakkan/sftpgo:v2.7.6, runs as uid/gid 1000:1000 (no root).
 # /mnt/data is mounted read/write at /srv/storage with NO ownership
 # changes: writes are limited by existing host permissions. Media
-# files on pavan-vps are 1000:1000 (full read/write). Nextcloud data
-# on charana-vps is 33:1000 with group read+traverse only, so
-# SFTPGo can browse it but not modify it - an extra Nextcloud
-# safeguard, not a bug.
+# files on pavan-vps are 1000:1000 (full read/write).
 #
 # Config: image defaults + env overrides only (no ConfigMap).
 #   - httpd 8080: WebClient /web/client, WebAdmin /web/admin,
