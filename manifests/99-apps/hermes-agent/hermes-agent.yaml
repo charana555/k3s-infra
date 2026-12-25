@@ -35,7 +35,7 @@ spec:
     spec:
       containers:
       - name: hermes-agent
-        image: nousresearch/hermes-agent:latest
+        image: nousresearch/hermes-agent:v1.1.1
         args: ["sleep", "infinity"]
         ports:
         - containerPort: 9119

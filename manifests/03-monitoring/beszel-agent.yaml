@@ -34,8 +34,7 @@ spec:
           value: llm
       containers:
       - name: beszel-agent
-        image: henrygd/beszel-agent:latest
-        imagePullPolicy: Always
+        image: henrygd/beszel-agent:0.21.2
         ports:
         - containerPort: 45876
           hostPort: 45876
