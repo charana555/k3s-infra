@@ -40,7 +40,7 @@ spec:
               key: postgres-password
       containers:
       - name: immich-server
-        image: ghcr.io/immich-app/immich-server:v2.6.3
+        image: ghcr.io/immich-app/immich-server:v4.0.1
         ports:
         - containerPort: 2283
           protocol: TCP
