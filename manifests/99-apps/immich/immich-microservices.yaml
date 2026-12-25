@@ -40,7 +40,7 @@ spec:
               key: postgres-password
       containers:
       - name: immich-microservices
-        image: ghcr.io/immich-app/immich-server:v2.6.3
+        image: ghcr.io/immich-app/immich-server:v4.0.1
         env:
         - name: DB_HOSTNAME
           value: "immich-postgres"

@@ -21,7 +21,7 @@ spec:
         kubernetes.io/hostname: charana-vps
       containers:
       - name: immich-machine-learning
-        image: ghcr.io/immich-app/immich-machine-learning:v2.6.3
+        image: ghcr.io/immich-app/immich-machine-learning:v4.0.1
         env:
         - name: DB_HOSTNAME
           value: "immich-postgres"
