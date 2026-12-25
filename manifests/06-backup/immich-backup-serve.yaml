@@ -1,0 +1,95 @@
+---
+# rclone serve webdav on the Dell laptop - exposes the 1TB disk at
+# /mnt/backup to the cluster pod network so the immich-backup CronJob on
+# charana-vps can push to it. When the Dell is off, this Service loses its
+# endpoints and backups fail fast (and notify) from the always-on node.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: immich-backup-serve
+  namespace: backup
+  labels:
+    app: immich-backup-serve
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: immich-backup-serve
+  template:
+    metadata:
+      labels:
+        app: immich-backup-serve
+    spec:
+      nodeSelector:
+        workload: backup
+      tolerations:
+      - key: dedicated
+        operator: Equal
+        value: backup
+        effect: NoSchedule
+      containers:
+      - name: rclone-serve
+        image: rclone/rclone:1.67.0
+        args:
+        - serve
+        - webdav
+        - /data
+        - --addr=:8080
+        - --user=immich-backup
+        - --pass=$(SERVE_PASSWORD)
+        env:
+        - name: SERVE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: immich-backup-secrets
+              key: serve-password
+        ports:
+        - containerPort: 8080
+          protocol: TCP
+        livenessProbe:
+          tcpSocket:
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          tcpSocket:
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "50m"
+          limits:
+            memory: "256Mi"
+            cpu: "500m"
+        volumeMounts:
+        - name: backup-storage
+          mountPath: /data
+      volumes:
+      - name: backup-storage
+        hostPath:
+          path: /mnt/backup
+          type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: immich-backup-serve
+  namespace: backup
+  labels:
+    app: immich-backup-serve
+spec:
+  selector:
+    app: immich-backup-serve
+  ports:
+  - port: 8080
+    targetPort: 8080
+    protocol: TCP
+  type: ClusterIP

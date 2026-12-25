@@ -253,6 +253,93 @@ kubectl -n nas get pvc
 | `scripts/create-sftpgo-secrets.sh` | Creates `sftpgo-secrets-{charana,pavan}` in `nas` (no git template, by design) |
 | `manifests/01-networking/split-dns.yaml` | cvps/pvps split-DNS records for Tailscale clients |
 
+## Immich Backup (Dell Laptop)
+
+Nightly incremental backup of the Immich library from `charana-vps` to the Dell laptop's 1TB disk, with Discord notifications. The database is covered by Immich's built-in dumps (`/mnt/data/immich-library/backups/`, daily 02:00 UTC, 14 kept), which this backup ships together with the files - so every backup on the Dell contains a matched database + library pair.
+
+### Architecture
+
+```text
+charana-vps (control plane, always on)        dell (backup node, NixOS laptop)
+┌──────────────────────────────────┐          ┌────────────────────────────────┐
+│ CronJob immich-backup 03:30 UTC  │ pod net  │ Deployment immich-backup-serve │
+│  1. Dell Ready? (K8s API, RBAC)  │ ───────► │  rclone serve webdav :8080     │
+│  2. not Ready -> Discord ping    │ (flannel │  --user immich-backup          │
+│  3. rclone copy (essentials)     │  over    │  hostPath /mnt/backup          │
+│  4. result -> Discord ping       │ Tailscale)│  tolerates dedicated=backup   │
+│  source: /mnt/data/immich-       │          │  Service immich-backup-serve   │
+│         library (readOnly)       │          │  writes /mnt/backup/immich/... │
+└──────────────────────────────────┘          └────────────────────────────────┘
+```
+
+- Backed up: `library/`, `upload/` (originals), `profile/`, `backups/` (DB dumps). Skipped: `thumbs/`, `encoded-video/`, `model-cache/` - regenerable via Immich's job UI.
+- `rclone copy --size-only`: incremental, and never deletes from the laptop - photos deleted in Immich stay in the backup. Originals are immutable, so size comparison is sufficient and immune to WebDAV modtime quirks.
+- The backup job runs on `charana-vps`, **not** on the Dell - when the Dell is powered off, the readiness check fails from an always-on node and the Discord notification still fires (a job scheduled on the Dell could never report its own node being down).
+- When the Dell drops mid-transfer, rclone fails, the failure pings Discord, and the next run recopies anything partially uploaded (truncated files have a different size).
+
+### Setup
+
+1. On the control plane, dedicate the node and clean up the stale jobs from the old manual backup experiment:
+   ```bash
+   kubectl label node dell workload=backup storage=local-1tb
+   kubectl taint node dell dedicated=backup:NoSchedule
+   kubectl -n backup delete job etcd-snapshot-backup pv-restic-backup
+   ```
+2. On the Dell (NixOS), keep it from suspending on the stand:
+   ```nix
+   systemd.targets.sleep.enable = false;
+   systemd.targets.suspend.enable = false;
+   ```
+   The agent service is named `k3s` (not `k3s-agent`) by the NixOS k3s module - verify with `systemctl is-active k3s`.
+3. Create the secrets (run wherever kubectl works):
+   ```bash
+   ./scripts/create-immich-backup-secrets.sh
+   ```
+   Reuses the same Discord webhook Beszel alerts through.
+4. Merge to `main` - ArgoCD deploys `manifests/06-backup/` within ~3 minutes. Until the secrets exist, the serve pod waits in `CreateContainerConfigError` (fail-closed, same pattern as SFTPGo).
+
+### Manual trigger
+
+```bash
+./scripts/trigger-immich-backup.sh
+# or directly:
+kubectl create job --from=cronjob/immich-backup -n backup immich-manual-$(date +%s)
+kubectl -n backup logs -f job/immich-manual-<timestamp>
+```
+
+### Validation
+
+Run a manual trigger twice. The first copies the library; the second should finish in seconds with ~0 bytes transferred - proof the incremental comparison works:
+
+```bash
+./scripts/trigger-immich-backup.sh   # full copy
+./scripts/trigger-immich-backup.sh   # "Transferred: 0 B"
+```
+
+On the Dell: `ls -la /mnt/backup/immich/` and `du -sh /mnt/backup/immich`. Also sanity-check sizes on both ends: `df -h /` on the Dell vs `du -sh /mnt/data/immich-library` on `charana-vps`.
+
+### Restore
+
+- **Files**: copy `/mnt/backup/immich/{library,upload,profile}` from the Dell back to `/mnt/data/immich-library/` on `charana-vps` (scp over Tailscale, or rclone in reverse).
+- **Database**: once the `backups/` dumps are back in `/mnt/data/immich-library/backups/`, use Immich's Administration > Maintenance > Restore database backup.
+
+### Notes and limits
+
+- `rclone copy` never deletes on the laptop: Immich's 14-dump DB rotation means old dumps accumulate in the backup - prune `/mnt/backup/immich/backups/` manually when needed.
+- Auth is HTTP basic over the pod network; traffic crosses the WireGuard-encrypted Tailscale mesh between nodes.
+- The 1TB is the ceiling - when it fills, rclone errors and Discord reports it.
+- The old `scripts/trigger-backup.sh` etcd/pv jobs are known-broken (their hostPaths resolve on the backup node, where no data lives) - do not rely on them; fixing them is a separate task.
+
+### Files
+
+| File | Description |
+|------|-------------|
+| `manifests/06-backup/immich-backup-rbac.yaml` | ServiceAccount + ClusterRole (get/list nodes) for the readiness pre-flight |
+| `manifests/06-backup/immich-backup-serve.yaml` | rclone serve WebDAV Deployment (Dell) + ClusterIP Service |
+| `manifests/06-backup/immich-backup-cronjob.yaml` | Nightly backup CronJob (charana-vps) with readiness check + Discord notifications |
+| `scripts/create-immich-backup-secrets.sh` | Creates `immich-backup-secrets` (Discord webhook + serve password, no git template by design) |
+| `scripts/trigger-immich-backup.sh` | Manual backup trigger |
+
 ## GitOps with ArgoCD
 
 ArgoCD provides automated deployment on every push to `main`. Changes merged to `main` are automatically synced to the cluster.
