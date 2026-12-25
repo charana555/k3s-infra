@@ -3,8 +3,7 @@
 # Attaching this to an Ingress/IngressRoute restricts access to:
 #   - Tailscale-connected clients (source IP in the Tailscale CGNAT range), and
 #   - trusted in-cluster sources (pod/node CIDRs) so server-to-server flows
-#     that resolve the public hostname succeed — e.g. Collabora -> Nextcloud
-#     WOPI callbacks and Nextcloud -> Collabora discovery polling.
+#     that resolve the public hostname succeed.
 # All other sources receive a 403 Forbidden from Traefik.
 #
 # Allowed ranges:
