@@ -17,7 +17,7 @@ spec:
         kubernetes.io/hostname: pavan-vps
       containers:
       - name: jellyfin
-        image: lscr.io/linuxserver/jellyfin:latest
+        image: lscr.io/linuxserver/jellyfin:version-12.4ubu2604
         env:
         - name: PUID
           value: "1000"

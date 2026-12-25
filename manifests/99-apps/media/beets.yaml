@@ -17,7 +17,7 @@ spec:
         kubernetes.io/hostname: pavan-vps
       containers:
       - name: beets
-        image: lscr.io/linuxserver/beets:latest
+        image: lscr.io/linuxserver/beets:2.15.0
         env:
         - name: PUID
           value: "1000"

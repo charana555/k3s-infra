@@ -17,7 +17,7 @@ spec:
         kubernetes.io/hostname: pavan-vps
       containers:
       - name: lidarr
-        image: lscr.io/linuxserver/lidarr:latest
+        image: lscr.io/linuxserver/lidarr:3.1.6
         env:
         - name: PUID
           value: "1000"

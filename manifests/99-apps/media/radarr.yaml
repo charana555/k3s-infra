@@ -17,7 +17,7 @@ spec:
         kubernetes.io/hostname: pavan-vps
       containers:
       - name: radarr
-        image: lscr.io/linuxserver/radarr:latest
+        image: lscr.io/linuxserver/radarr:7.1.2
         env:
         - name: PUID
           value: "1000"

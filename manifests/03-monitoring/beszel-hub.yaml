@@ -41,8 +41,7 @@ spec:
         workload: monitoring
       containers:
       - name: beszel-hub
-        image: henrygd/beszel:latest
-        imagePullPolicy: Always
+        image: henrygd/beszel:0.21.2
         ports:
         - containerPort: 8090
           name: http
